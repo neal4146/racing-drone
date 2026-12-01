@@ -8,7 +8,8 @@ Usage:
     python bbdecode.py <file.bbl> [<out.npz>]
 
 As a module:
-    hdr, names, arr, slow_names, slow, events, corrupt = decode(path)
+    hdr, names, arr, slow_names, slow, events, corrupt = decode(path_or_bytes)
+    for data in split_sessions(open(path, 'rb').read()): decode(data)
     arr: int64 array, one row per main frame, columns = names (+ last column
          = index of the most recent slow frame, for flight-mode lookup).
 """
@@ -182,12 +183,30 @@ def parse_header(data):
     return hdr, p
 
 
+SESSION_MARK = b'H Product:Blackbox'
+
+
+def split_sessions(data):
+    """Split a raw flash dump (several arm/disarm sessions back to back,
+    erased flash = 0xFF at the end) into one bytes object per session."""
+    data = data.rstrip(b'\xff')
+    starts = []
+    i = data.find(SESSION_MARK)
+    while i >= 0:
+        starts.append(i)
+        i = data.find(SESSION_MARK, i + 1)
+    if not starts:
+        return [data]
+    return [data[a:b] for a, b in zip(starts, starts[1:] + [len(data)])]
+
+
 def ints(s):
     return [int(x) for x in s.split(',')] if s else []
 
 
 def decode(path):
-    data = open(path, 'rb').read()
+    """Decode one log session. `path` is a file path or the raw bytes."""
+    data = path if isinstance(path, (bytes, bytearray)) else open(path, 'rb').read()
     hdr, start = parse_header(data)
     names = hdr['Field I name'].split(',')
     n = len(names)

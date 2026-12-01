@@ -3,8 +3,11 @@
 low-frequency bounce.
 
 Usage:
-    python tools/analyze.py logs/                 # every btfl_*.bbl in a folder
+    python tools/analyze.py logs/                 # every .bbl in a folder
     python tools/analyze.py logs/btfl_028.bbl     # specific files
+
+A full flash dump (BTFL_BLACKBOX_LOG_*.BBL from "Save flash to file") holds
+every flight since the last erase; each flight is reported as file#N.
 
 Assumes Betaflight QuadX motor order: 0 rear-right, 1 front-right,
 2 rear-left, 3 front-left.
@@ -13,7 +16,7 @@ import sys, glob, os, math
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from bbdecode import decode
+from bbdecode import decode, split_sessions
 
 FEAT = {3: 'RX_SERIAL', 4: 'MOTOR_STOP', 7: 'GPS', 10: 'TELEMETRY', 18: 'OSD',
         22: 'AIRMODE', 28: 'ANTI_GRAVITY', 29: 'DYN_FILTER'}
@@ -37,9 +40,8 @@ def log_files(args):
     return out
 
 
-def summarize(f, prevcfg):
-    hdr, names, arr, _, slow, ev, _ = decode(f)
-    name = os.path.basename(f)
+def summarize(data, name, prevcfg):
+    hdr, names, arr, _, slow, ev, _ = decode(data)
     cfg = {k: hdr.get(k) for k in KEYS}
     feats = int(hdr.get('features', '0'))
     cfg['features'] = ','.join(v for b, v in FEAT.items() if feats >> b & 1)
@@ -126,4 +128,8 @@ if __name__ == '__main__':
         sys.exit(__doc__)
     cfg = None
     for f in log_files(sys.argv[1:]):
-        cfg = summarize(f, cfg)
+        sessions = split_sessions(open(f, 'rb').read())
+        base = os.path.basename(f)
+        for k, data in enumerate(sessions, 1):
+            name = base if len(sessions) == 1 else f'{base}#{k}'
+            cfg = summarize(data, name, cfg)

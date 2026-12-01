@@ -1,7 +1,7 @@
 # Racing Drone 🛸
 
-> Custom 5" racing quad. Built, configured, and **flown for the first time**.
-> **Status:** it flies, but it doesn't hover steadily yet. Working through setup fixes and stick time before tuning and autonomy.
+> Custom 5" racing quad. Built, configured, flown, and debugged from its own flight logs.
+> **Status:** flies comfortably in Angle mode. ESCs reflashed to Bluejay with bidirectional DShot (RPM filter) on Nov 30. Next: one logged check flight, then PID tuning from blackbox data.
 
 <p align="center">
   <img src="images/drone_finished.jpeg" width="60%" />
@@ -17,8 +17,9 @@
 | **Frame size** | 5" (225mm) |
 | **Battery config** | 4S |
 | **Firmware** | Betaflight 2026.6.2 (cloud build, GPS enabled) |
-| **Current phase** | First flights + stabilization fixes |
-| **Next milestone** | Steady hover in Angle mode |
+| **ESC firmware** | Bluejay 0.21.0 (48 kHz), bidirectional DShot600 |
+| **Current phase** | RPM filter on → check flight → PID tuning |
+| **Next milestone** | First PID tune from blackbox logs |
 | **Long-term goal** | Autonomy (GPS assist → H743 + ArduPilot + ROS 2) |
 
 ---
@@ -30,7 +31,7 @@
 |---|---|---|
 | **Frame** | FPVDrone 225mm Carbon Fiber Freestyle Frame Kit | 5" quad, includes lipo battery strap |
 | **Motors** | iFlight XING-E Pro 2207 2450KV (×4) | Brushless, 4S |
-| **FC + ESC Stack** | SoloGood F722 FC + 4-in-1 60A BLS8 ESC | 30.5×30.5mm, dual BEC 5V/10V |
+| **FC + ESC Stack** | SoloGood F722 FC + 4-in-1 60A BLS8 ESC | 30.5×30.5mm, dual BEC 5V/10V. ESC layout J-H-40, shipped BLHeli_S 16.7, now Bluejay |
 | **Receiver** | RadioMaster RP1 ELRS Nano (2.4GHz) | 65mm UFL T-antenna |
 | **Props** | HQProp Ethix S5 Light Grey 5×4×3 (16pcs) | Tri-blade, 4S/6S compatible |
 | **Connectors** | ZHOFONET XT60 (M+F, 12AWG) | 3 pairs w/ 5cm silicone wire |
@@ -76,10 +77,11 @@
 - [x] First flight 🎉 (unstable, see below)
 - [x] Angle mode on (full range)
 - [x] Blackbox logging + first log analysis (see below)
-- [ ] Accelerometer recalibrated on a verified-level surface
-- [ ] Throttle curve + throttle limit
-- [ ] Steady hover
-- [ ] Flash Bluejay on the ESC + turn on bidirectional DShot (RPM filter)
+- [x] Throttle curve + throttle limit (saved and confirmed in the log headers)
+- [x] Level trim from the logs (`acc_trim`) instead of a re-calibration
+- [x] Steady hover in Angle mode
+- [x] Flash Bluejay on the ESC + turn on bidirectional DShot (RPM filter)
+- [ ] Check flight with the RPM filter + new trims
 - [ ] PID tuning from blackbox logs
 
 ---
@@ -120,6 +122,8 @@ save
 ```
 The board must reboot after `save`, or nothing was stored.
 
+> **Current values (Nov 30):** `thr_mid 37`, `thr_expo 70`, `throttle_limit_percent 50`, `throttle_boost 0`, `acc_trim_pitch 9`, `acc_trim_roll 15`, Airmode off. The logs below explain each change.
+
 **3. Bounce**
 - Turn **Airmode off** for now.
 - Check props are tight and on the right motors, and the motor screws are snug.
@@ -150,13 +154,55 @@ The onboard 16 MB flash had recorded every flight: 28 logs. I decoded them with 
 
 Fix: re-enter the throttle/Airmode CLI block in the fix plan above (now with `thr_mid = 20`), then recalibrate the accelerometer on a surface checked with a level, move the battery ~5–10 mm forward, erase the flash, and log a new hover to confirm.
 
+## 📊 log analysis, round 2 (Nov 21 evening, 6 logs)
+
+The CLI settings were saved this time (`thr_mid 20`, `thr_expo 50`, 80% SCALE limit, Airmode off).
+
+| Finding | Evidence |
+|---|---|
+| **`thr_mid` 20 was too low** | Hover is ~20.7% at the mixer, but the 80% SCALE limit sits in between, so the stick-side hover point is ~26%. I'd forgotten the scale. |
+| **Drift had flipped to back-left** | The pilot was holding pitch +45 and roll +25 (of ±500) to stay in place. |
+| **Batteries weren't full** | Packs started at ~14.7 V (3.67 V/cell, which is storage charge). One flight sagged 14.4 → 8.8 V in 65 s and ended in a failsafe; another armed at 11.2 V and was dragged to 6.1 V. |
+
+Changes made: level trim through `acc_trim` instead of the Pocket's stick trims (pitch 18 → 12, roll 9, units of 0.1°), quick takeoffs to the hover point so the I-term doesn't wind up on the ground, and a softer beginner throttle: `throttle_limit_percent 50`, `thr_mid 41`, `thr_expo 70`, `throttle_boost 0`.
+
+## 📊 log analysis, round 3 (Nov 22, 8 flights on one pack)
+
+Now flying comfortably. The remaining complaint was bouncing with the throttle left alone.
+
+| Finding | Evidence |
+|---|---|
+| **Batteries fixed** | 16.6 V at arm (full charge), `vbat_scale 110` is correct. ~3 min of airtime per pack, landing at 15.6 V at rest. |
+| **Hover point** | Throttle command ~1360 (motors ~18%). Betaflight's throttle curve pivots at stick = `thr_mid`, so hover sat on the steep part of the curve → `thr_mid 37`. |
+| **The bounce is pilot input, not the FC** | In the one flight with the throttle untouched (stick s.d. ≈1), the motors stayed flat and vertical acceleration s.d. was 0.04 g. In the other flights, 85–87% of vertical acceleration is explained by throttle-stick moves and tilt. Attitude follows the sticks (r ≈ 0.95, ~107 ms lag), so the PIDs are tracking fine. |
+| **Trim overdone** | Attitude with centered sticks went from 1.5° right / 1.2° forward (flight 1) to ~2.7° / 2.5° (flights 2–8), and the pilot held back-left stick every flight. The average lean actually needed was ~0.9° forward. → `acc_trim_pitch 9`, `acc_trim_roll 15`. |
+| **One hard hit** | ~11 g at 18 s in flight 2 after pitching 22°. Gyro noise didn't rise afterwards, so the props are probably fine, but worth checking. |
+| **ALTHOLD is in the firmware** | The log header lists `alt_hold_*` / `ap_*` settings. The baro reads ~5 m off once the props spin (prop wash), so it needs foam before alt hold is usable. |
+
+**Nov 29:** the next download was byte-identical to the Nov 22 dump. The 16 MB flash was full (99.98%) and was never erased, so nothing after Nov 22 was recorded.
+
+---
+
+## ⚙️ Bluejay + bidirectional DShot (Nov 30)
+
+The ESC came with **BLHeli_S 16.7** (layout J-H-40), which can't send RPM back to the FC. Reflashed all four to **Bluejay 0.21.0, 48 kHz** with [esc-configurator.com](https://esc-configurator.com) through the FC (Betaflight closed so the COM port is free, LiPo plugged in, props off). Motor directions carried over (ESC 1 and 4 reversed).
+
+Then in Betaflight: `dshot_bidir = ON`, `motor_poles = 14`. In the Motors tab, motor 1 at 1063 read **3357 RPM with 0.00% errors**, and all four ESCs report temperature.
+
+**Why:** with per-motor RPM, Betaflight's **RPM filter** puts narrow notches exactly on the motor noise frequencies as they move with throttle. That gives a cleaner gyro with less filter delay, which allows higher PID gains, cooler motors and better prop-wash handling. That's why this step comes before PID tuning: the right PIDs depend on the filter delay.
+
+**Next:** check motors 2–4 the same way, erase the flash, set `debug_mode = GYRO_SCALED`, and fly one pack (hands-off hover + gentle moves). That log checks the new trims, shows how much noise the RPM filter removes, and is the baseline for PID tuning.
+
+---
+
 ### running the analysis
 ```
 pip install -r tools/requirements.txt
 python tools/analyze.py logs/                # every log in the folder
 python tools/analyze.py logs/btfl_028.bbl    # one log
+python tools/analyze.py logs/BTFL_BLACKBOX_LOG_20261122_184806_SOLOGOODF722.BBL   # full flash dump, one line per flight
 ```
-`tools/bbdecode.py` is a standalone decoder for the Betaflight blackbox format (headers, I/P/S/E frames, all field encodings and predictors). It can also be imported to get the raw data as a numpy array.
+`tools/bbdecode.py` is a standalone decoder for the Betaflight blackbox format (headers, I/P/S/E frames, all field encodings and predictors). It can also be imported to get the raw data as a numpy array. `split_sessions()` splits a full flash dump ("Save flash to file") into its individual flights.
 
 ---
 
@@ -164,9 +210,9 @@ python tools/analyze.py logs/btfl_028.bbl    # one log
 
 PID tuning and autonomy only work on a quad that already flies cleanly, so the order matters:
 
-1. **Steady hover** in Angle mode (fixes above)
-2. **Bluejay + bidirectional DShot** → RPM filter cleans up motor noise
-3. **Blackbox logging** → real flight data ✅ started (see analysis above)
+1. **Steady hover** in Angle mode ✅ (Nov 22)
+2. **Bluejay + bidirectional DShot** → RPM filter cleans up motor noise ✅ (Nov 30, check flight pending)
+3. **Blackbox logging** → real flight data ✅ (three rounds of analysis above)
 4. **PID tuning** from logs (PIDtoolbox / Blackbox Explorer). This sets how hard and fast the FC corrects errors, so a good tune means less wobble, less bounce-back, cooler motors, and a solid base for the hold modes.
 5. **GPS pilot assist** on the current F722: add the M10 GPS + compass, then GPS Rescue, **altitude hold** and **position hold**. This needs ALTHOLD/POSHOLD enabled in the firmware build.
 6. **Real autonomy:** the F722 only has ~512 KB of flash, which rules out ArduPilot and PX4. The plan is to swap to an **H743 FC running ArduPilot**, which adds waypoint missions, EKF3 state estimation, MAVLink and ROS 2.
@@ -209,6 +255,10 @@ The original wiring had RP1 TX → FC TX, so the FC never saw the receiver. TX a
 - **CLI changes only count after `save`.** If the board doesn't reboot, nothing was stored. Check with `get <setting>`.
 - **Watch pack voltage.** Land at ~14.0 V (3.5 V/cell). Flying a pack down to ~1.5 V/cell ruins it.
 - **The logs know more than you do.** "Drifts right" turned out to be a ~1.6° accelerometer offset, visible as constant left-stick correction in the blackbox.
+- **Erase the blackbox flash after every download.** Once it's full it silently stops recording, and a week of flights was lost that way.
+- **Know what sits between the stick and the motors.** A throttle limit in SCALE mode moves the hover point on the stick, so `thr_mid` has to be worked out after the scale.
+- **Trims add up.** Stick trim plus `acc_trim` plus another flick overshot the level by ~2°. Change one thing, then fly and log.
+- **"It bounces" can be the pilot.** The flight with the throttle left alone was flat; the logs separated stick input from FC behavior.
 - **Fly well before tuning, tune before automating.** PIDs and autonomy can't fix a setup problem or a lack of stick time.
 
 ---
