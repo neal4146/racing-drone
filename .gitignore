@@ -1,2 +1,13 @@
 __pycache__/
 *.pyc
+
+# raw blackbox logs (large binaries; findings are in the README)
+logs/
+*.bbl
+*.BBL
+
+# pre-flash Betaflight 4.5.1 CLI dumps (stale)
+BTFL_cli_*.txt
+
+# private notes
+Drone_Project_Details.pdf
